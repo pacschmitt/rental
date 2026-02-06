@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import {
     Paper, Typography, Tabs, Tab, Box, Button, TextField,
     Table, TableBody, TableCell, TableHead, TableRow,
-    Dialog, DialogTitle, DialogContent, DialogActions, Chip
+    Dialog, DialogTitle, DialogContent, DialogActions, Chip, IconButton
 } from '@mui/material';
+import DeleteIcon from '@mui/icons-material/Delete';
+import EditIcon from '@mui/icons-material/Edit';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import api from '../api';
 
 interface TabPanelProps {
@@ -25,11 +28,13 @@ function TabPanel(props: TabPanelProps) {
 
 const OrderDetail: React.FC = () => {
     const { id } = useParams();
+    const navigate = useNavigate();
     const [tab, setTab] = useState(0);
     const queryClient = useQueryClient();
     const [importFile, setImportFile] = useState<File | null>(null);
     const [sheetUrl, setSheetUrl] = useState('');
     const [importMsg, setImportMsg] = useState('');
+    const [editingStudent, setEditingStudent] = useState<any>(null);
 
     const { data: students } = useQuery(['students', id], () => api.get(`/api/orders/${id}/students`).then(res => res.data));
     const { data: order } = useQuery(['order', id], () => api.get(`/api/orders/${id}`).then(res => res.data));
@@ -38,6 +43,19 @@ const OrderDetail: React.FC = () => {
         onSuccess: () => {
              queryClient.invalidateQueries(['students', id]);
              alert('Recommendations generated!');
+        }
+    });
+
+    const deleteStudentMutation = useMutation((studentId: number) => api.delete(`/api/orders/students/${studentId}`), {
+        onSuccess: () => {
+             queryClient.invalidateQueries(['students', id]);
+        }
+    });
+
+    const updateStudentMutation = useMutation((data: any) => api.put(`/api/orders/students/${data.id}`, data), {
+        onSuccess: () => {
+            queryClient.invalidateQueries(['students', id]);
+            setEditingStudent(null);
         }
     });
 
@@ -66,7 +84,12 @@ const OrderDetail: React.FC = () => {
 
     return (
         <Box>
-            <Typography variant="h4" gutterBottom>Order #{id}</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, gap: 2 }}>
+                <IconButton onClick={() => navigate('/dashboard')}>
+                    <ArrowBackIcon />
+                </IconButton>
+                <Typography variant="h4">Order #{id}</Typography>
+            </Box>
             <Typography color="textSecondary">Status: {order?.status}</Typography>
 
             <Box sx={{ borderBottom: 1, borderColor: 'divider', mt: 2 }}>
@@ -100,6 +123,7 @@ const OrderDetail: React.FC = () => {
                                 <TableCell>Shoe</TableCell>
                                 <TableCell>Level</TableCell>
                                 <TableCell>Type</TableCell>
+                                <TableCell>Actions</TableCell>
                             </TableRow>
                         </TableHead>
                         <TableBody>
@@ -110,11 +134,36 @@ const OrderDetail: React.FC = () => {
                                     <TableCell>{s.shoe_mondo_or_eu}</TableCell>
                                     <TableCell>{s.level}</TableCell>
                                     <TableCell>{s.discipline}</TableCell>
+                                    <TableCell>
+                                        <IconButton size="small" onClick={() => setEditingStudent(s)}><EditIcon fontSize="small"/></IconButton>
+                                        <IconButton size="small" color="error" onClick={() => {
+                                            if (window.confirm('Delete student?')) deleteStudentMutation.mutate(s.id);
+                                        }}><DeleteIcon fontSize="small"/></IconButton>
+                                    </TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>
                     </Table>
                 </Paper>
+
+                <Dialog open={!!editingStudent} onClose={() => setEditingStudent(null)}>
+                    <DialogTitle>Edit Student</DialogTitle>
+                    <DialogContent>
+                        {editingStudent && (
+                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+                                <TextField label="First Name" value={editingStudent.first_name} onChange={e => setEditingStudent({...editingStudent, first_name: e.target.value})} />
+                                <TextField label="Last Name" value={editingStudent.last_name} onChange={e => setEditingStudent({...editingStudent, last_name: e.target.value})} />
+                                <TextField label="Height (cm)" type="number" value={editingStudent.height_cm} onChange={e => setEditingStudent({...editingStudent, height_cm: Number(e.target.value)})} />
+                                <TextField label="Weight (kg)" type="number" value={editingStudent.weight_kg} onChange={e => setEditingStudent({...editingStudent, weight_kg: Number(e.target.value)})} />
+                                <TextField label="Shoe Size" value={editingStudent.shoe_mondo_or_eu} onChange={e => setEditingStudent({...editingStudent, shoe_mondo_or_eu: e.target.value})} />
+                            </Box>
+                        )}
+                    </DialogContent>
+                    <DialogActions>
+                        <Button onClick={() => setEditingStudent(null)}>Cancel</Button>
+                        <Button variant="contained" onClick={() => updateStudentMutation.mutate(editingStudent)}>Save</Button>
+                    </DialogActions>
+                </Dialog>
             </TabPanel>
 
             <TabPanel value={tab} index={1}>

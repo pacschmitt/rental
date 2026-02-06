@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
 from ..database import get_db
-from ..models import Order, Student, GearRecommendation, GearActual, OrderStatus, Client
+from ..models import Order, Student, GearRecommendation, GearActual, OrderStatus, Client, ImportJob
 from ..schemas import OrderOut, OrderCreate, StudentCreate, StudentOut, RecommendationStatus, GearActualUpdate
 from ..auth import get_current_user
 from ..algo import calculate_gear
@@ -61,6 +61,11 @@ def calculate_recommendations(order_id: int, db: Session = Depends(get_db), curr
     students = db.query(Student).filter(Student.order_id == order_id).all()
     count = 0
     for s in students:
+        if db.query(GearActual).filter(GearActual.student_id == s.id).first():
+            # Already has actual data, skip unless forced (feature req)
+            # For MVP, we overwrite reco but keep actual
+            pass
+
         # Delete old reco
         db.query(GearRecommendation).filter(GearRecommendation.student_id == s.id).delete()
 
@@ -75,6 +80,62 @@ def calculate_recommendations(order_id: int, db: Session = Depends(get_db), curr
 
     db.commit()
     return {"generated_count": count, "message": "Calculated successfully"}
+
+@router.delete("/students/{student_id}")
+def delete_student(student_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    student = db.query(Student).get(student_id) # Using get for simplicity in this version logic
+    if not student: raise HTTPException(404, "Student not found")
+
+    # Check perms via Order
+    order = db.query(Order).get(student.order_id)
+    if current_user.role != "ADMIN" and order.client_id != current_user.client_id:
+        raise HTTPException(403, "Not allowed")
+
+    db.query(GearRecommendation).filter(GearRecommendation.student_id == student_id).delete()
+    db.query(GearActual).filter(GearActual.student_id == student_id).delete()
+    db.delete(student)
+    db.commit()
+    return {"message": "Deleted"}
+
+@router.put("/students/{student_id}", response_model=StudentOut)
+def update_student(student_id: int, student_data: StudentCreate, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    student = db.query(Student).get(student_id)
+    if not student: raise HTTPException(404, "Student not found")
+
+    # Check perms
+    order = db.query(Order).get(student.order_id)
+    if current_user.role != "ADMIN" and order.client_id != current_user.client_id:
+        raise HTTPException(403, "Not allowed")
+
+    # Update fields
+    for k, v in student_data.model_dump().items():
+        setattr(student, k, v)
+
+    db.commit()
+    db.refresh(student)
+    return student
+
+@router.delete("/{order_id}")
+def delete_order(order_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
+        raise HTTPException(404, "Order not found")
+
+    if current_user.role != "ADMIN" and order.client_id != current_user.client_id:
+        raise HTTPException(403, "Not allowed")
+
+    # Manual cascade delete for MVP (SQLite/No-Migration scenario)
+    students = db.query(Student).filter(Student.order_id == order_id).all()
+    for s in students:
+        db.query(GearRecommendation).filter(GearRecommendation.student_id == s.id).delete()
+        db.query(GearActual).filter(GearActual.student_id == s.id).delete()
+        db.delete(s)
+
+    db.query(ImportJob).filter(ImportJob.order_id == order_id).delete()
+
+    db.delete(order)
+    db.commit()
+    return {"message": "Order deleted"}
 
 @router.put("/students/{student_id}/actual", response_model=StudentOut)
 def update_actual_gear(student_id: int, gear: GearActualUpdate, db: Session = Depends(get_db)):

@@ -1,17 +1,33 @@
 import React from 'react';
-import { useQuery } from 'react-query';
+import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { Typography, Paper, Table, TableBody, TableCell, TableHead, TableRow, Button, Box } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 
 const Dashboard: React.FC = () => {
     const navigate = useNavigate();
-    const { data: orders, refetch } = useQuery('orders', () => api.get('/api/orders').then(res => res.data));
+    const queryClient = useQueryClient();
+    const { data: orders } = useQuery('orders', () => api.get('/api/orders').then(res => res.data));
     const { data: me } = useQuery('me', () => api.get('/api/me').then(res => res.data));
 
     const createOrder = async () => {
         const res = await api.post('/api/orders');
         navigate(`/order/${res.data.id}`);
+    };
+
+    const deleteMutation = useMutation((id: number) => api.delete(`/api/orders/${id}`), {
+        onSuccess: () => {
+            queryClient.invalidateQueries('orders');
+        },
+        onError: (err: any) => {
+            alert(`Error deleting order: ${err.response?.data?.detail || 'Unknown error'}`);
+        }
+    });
+
+    const handleDelete = (id: number) => {
+        if (window.confirm('Are you sure you want to delete this order?')) {
+            deleteMutation.mutate(id);
+        }
     };
 
     return (
@@ -43,6 +59,7 @@ const Dashboard: React.FC = () => {
                                 <TableCell>{order.student_count}</TableCell>
                                 <TableCell>
                                     <Button onClick={() => navigate(`/order/${order.id}`)}>Manage</Button>
+                                    <Button color="error" onClick={() => handleDelete(order.id)}>Delete</Button>
                                 </TableCell>
                             </TableRow>
                         ))}
